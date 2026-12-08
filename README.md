@@ -1,92 +1,72 @@
-# FIleEventsReporter
+# FileEventsReporter
 
-A simple Windows mini-filter to report and alert on all RPC file events
+A Windows file-system minifilter driver I built for fun, to explore the Filter Manager and kernel-mode development outside of work. It comes with a small C++ console that loads and unloads the driver.
 
-## Problem Statement
+## What it does
 
-- Create a simple minifilter to track all the different RPC file events. Creation, deletion, update, etc. There will be a simple C++ cli console to load / unload the minifiter as well as the minifilter driver.
-- The user can enter commands while the program is running. ["start", "unload"]. To load the minifilter and start reporting on event actions or to unload it and exit. Additionally, the cli can take the "exit"
-command to exit the program during the execution. This will clear up any resources and exit the program gracefully. This will also unload the minifilter.
-
-## Assumptions
+- **Driver (`FileEventsReporterDriver/`):** a minifilter that registers pre- and post-operation callbacks for `IRP_MJ_CREATE`, `IRP_MJ_READ`, `IRP_MJ_WRITE` and `IRP_MJ_SET_INFORMATION` (which covers renames and deletes), and logs each operation with `DbgPrint`. View the output in WinDbg or Sysinternals DebugView.
+- **Console (`src/`):** a C++ CLI that registers and starts the driver as a service through the Service Control Manager, and stops it again. While it runs, it accepts these commands:
+  - `start`: load the minifilter and start reporting file events
+  - `unload`: unload the minifilter
+  - `exit`: unload the minifilter and quit
 
 ## Design
 
-## System (Versions should probably match this or be higher)
+- `FltRegisterFilter` and `FltStartFiltering` in `DriverEntry`; `FltUnregisterFilter` on unload
+- One shared pre/post callback pair for every registered major function, so adding an operation is a one-line change to the registration table
+- The console reads one command per line and maps it through a command table (`include/Constants.h`)
+- CodeQL scans the code on every push and pull request
 
-- gcc.exe (Rev3, Built by MSYS2 project) 13.2.0
-- g++.exe (Rev3, Built by MSYS2 project) 13.2.0
-- CMake version 3.28.3-msvc11
-- Microsoft Visual Studio Professional 2022 (64-bit) - Preview Version 17.11.0 Preview 1.1
-- Windows 10
+## Ideas for next steps
 
-## Memory Profiling
+- Send events to user mode through a filter communication port (`FltCreateCommunicationPort`) instead of `DbgPrint`, and show them in the console
+- Filter by process or path, and add a simple allow/block policy
+- Unit tests for the console and a driver test on a VM
 
-- The memory profiling for the application was done with the Dr. Memory (Windows-only tool)
+## Requirements
 
-## Build the FileEventsReporter
+- Windows 10 or later, on a test VM (a buggy driver can crash the machine)
+- Visual Studio 2022 with the Windows Driver Kit (WDK)
+- CMake 3.28 or later
+- Test signing enabled on the VM: `bcdedit /set testsigning on`, then reboot
 
-- The project is built using CMake, the CMakeLists.txt file is provided in the root directory. I was building it through VS 2022, but it can also be built manually as long as you have CMake and a C++ compiler installed.
-- The project is built using the following commands:
+Memory profiling of the console was done with Dr. Memory.
+
+## Build the console
 
 ```sh
-mdkir out
+mkdir out
 cd out
 cmake -DCMAKE_BUILD_TYPE=Release ..
-make 
-#cmake --build . --config Release
+cmake --build . --config Release
 ```
 
-## Tests (Not currently implemented, TBD)
+## Build the driver
 
-## Improvements
+Open `FileEventsReporterDriver/FileEventsReporterDriver.sln` in Visual Studio and build it. This produces `FileEventsReporterDriver.sys`.
 
-## Compatibility Issues
+### Sign the driver (test certificate)
 
-- This is a windows specific project b/c of the kernel driver
-
-## Build the FileEventsReporterDriver
-
-- Open the solution in VS and build it. It should generate the driver file
-
-```sh
-FileEventsReporterDriver.sys
-```
-
-### Sign the Driver
-
-#### Create a Test Certificate
-
-- Open a Developer Command Prompt for Visual Studio  (must be running as admin)
-- Run the following command to create a test certificate:
+From a Developer Command Prompt for Visual Studio, running as administrator:
 
 ```sh
 makecert -r -pe -ss PrivateCertStore -n "CN=TestCert" TestCert.cer
 certmgr.exe -add TestCert.cer -s -r localMachine trustedpublishers
 certmgr.exe -add TestCert.cer -s -r localMachine root
-```
 
-#### Sign the driver
-
-```sh
 signtool sign /v /s PrivateCertStore /n "TestCert" /t http://timestamp.digicert.com /fd SHA256 .\x64\Debug\FileEventsReporterDriver\FileEventsReporterDriver.sys
 ```
 
-#### Generate and Sign the catalog file
+### Generate and sign the catalog file
 
 ```sh
-Inf2Cat /driver:"C:\Users\andre\Desktop\Progamming\FIleEventsReporter\FileEventsReporterDriver\x64\Debug\FileEventsReporterDriver" /os:10_X64
-signtool sign /v /s PrivateCertStore /n "TestCert" /t http://timestamp.digicert.com /fd SHA256 C:\Users\andre\Desktop\Progamming\FIleEventsReporter\FileEventsReporterDriver\x64\Debug\FileEventsReporterDriver\fileeventsreporterdriver.cat
+Inf2Cat /driver:"<build output folder>\FileEventsReporterDriver" /os:10_X64
+signtool sign /v /s PrivateCertStore /n "TestCert" /t http://timestamp.digicert.com /fd SHA256 "<build output folder>\FileEventsReporterDriver\fileeventsreporterdriver.cat"
 ```
 
-#### Manual install
+### Install and verify
 
 ```sh
 pnputil /add-driver path\to\FileEventsReporterDriver.inf /install
-```
-
-#### Verify Driver Signature
-
-```sh
 signtool verify /kp path\to\FileEventsReporterDriver.sys
 ```
